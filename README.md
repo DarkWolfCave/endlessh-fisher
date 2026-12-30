@@ -166,7 +166,10 @@ Both production configs include hardening out of the box:
 > **⚠️ Upgrading from v1.x to v2.0?** v2.0 contains breaking changes. Add
 > `SECRET_KEY`, `ADMIN_URL`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD` to your
 > `.env` first (see the table above), otherwise the stack does not start.
-> Behind a reverse proxy also set `TRUSTED_PROXIES`. All details are in the
+> Behind a reverse proxy also set `TRUSTED_PROXIES`. Quick Start users with
+> existing data: your database still uses the old built-in Postgres password,
+> so keep that value or change it in the database (see the upgrade notes).
+> All details are in the
 > [CHANGELOG](CHANGELOG.md) under "Breaking Changes" and "Upgrade notes".
 
 After pulling new code, just rebuild — migrations and seeding run automatically:

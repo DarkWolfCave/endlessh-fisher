@@ -83,6 +83,15 @@ before updating (see "Upgrade notes" below), otherwise the stack does not start.
   other source is ignored.
 - Cached values from older versions are discarded once (the pond activity
   statistics start fresh).
+- **Quick Start (`docker-compose.yml`) installations with existing data**:
+  v1.x had a built-in default for `POSTGRES_PASSWORD`. PostgreSQL only applies
+  a password when it creates an empty database, so your existing database still
+  expects the old default. Either put the old value into `.env` (look it up with
+  `git show v1.6.0:docker-compose.yml | grep POSTGRES_PASSWORD`), or change it
+  in the database after the update:
+  `docker compose exec postgres psql -U endlessh_fisher -d endlessh_fisher -c "ALTER USER endlessh_fisher PASSWORD 'your-new-password';"`
+  and then restart the stack. The production compose files never had a
+  default, so they are not affected.
 
 ## [1.4.5] - 2026-03-28
 
