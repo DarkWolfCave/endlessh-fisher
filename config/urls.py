@@ -1,11 +1,11 @@
 """URL configuration for Endlessh Fisher."""
 
-import os
-
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
-admin_url = os.environ.get("ADMIN_URL", "admin/")
+# Validated in production settings (required, non-default, ends with "/").
+admin_url = settings.ADMIN_URL
 
 urlpatterns = [
     path(admin_url, admin.site.urls),

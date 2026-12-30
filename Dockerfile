@@ -1,7 +1,7 @@
 # Endlessh Fisher - Multi-Stage Dockerfile
 
 # Stage 1: Build Dependencies
-FROM python:3.14.4-slim@sha256:2ca02f32b4d9d893863367ce07ec1972819f476dd38d8612f2a9cb6a41cbb727 AS builder
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS builder
 
 WORKDIR /app
 
@@ -11,18 +11,29 @@ RUN apt-get update && apt-get install -y \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements/production.txt requirements/production.txt
-COPY requirements/base.txt requirements/base.txt
-RUN pip install --no-cache-dir --user -r requirements/production.txt
+# Install strictly from uv.lock (7-day exclude-newer gate, hash-checked, no resolution at build time).
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+RUN UV_PYTHON_DOWNLOADS=never uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /tmp/requirements.lock.txt \
+    && pip install --no-cache-dir --user --require-hashes --no-deps -r /tmp/requirements.lock.txt \
+    && rm /tmp/requirements.lock.txt
 
 # Stage 2: Production Image
-FROM python:3.14.4-slim@sha256:2ca02f32b4d9d893863367ce07ec1972819f476dd38d8612f2a9cb6a41cbb727 AS production
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS production
 
 WORKDIR /app
 
 # apt-get upgrade pulls latest Debian patches before installing runtime
 # dependencies — addresses base-image patch lag for libssl/openssl/gnutls.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y \
+# CACHEBUST wird vom CI mit dem Image-Tag gefuellt, damit dieser Layer NIE aus
+# dem Build-Cache kommt. Ohne das laeuft `apt-get upgrade` genau dann nicht, wenn
+# Debian gerade einen neuen Fix veroeffentlicht hat - der Layer gilt als
+# unveraendert und Docker nimmt das alte Ergebnis. ARG gilt pro Stage.
+# Lesson 2026-09-02: CVE-2026-63073 + CVE-2026-75803 (beide Critical) blieben
+# so in den Empire-Images, obwohl openssl 3.5.7-1~deb13u2 in Debian-Security lag.
+ARG CACHEBUST=dev
+RUN echo "cachebust=${CACHEBUST}" >/dev/null \
+    && apt-get update && apt-get upgrade -y && apt-get install -y \
     postgresql-client \
     curl \
     && rm -rf /var/lib/apt/lists/*
@@ -45,10 +56,14 @@ RUN mkdir -p /app/static-collected /app/logs && \
 USER appuser
 
 # Collect static files
+# Build-time values only (production settings refuse placeholders/short keys);
+# the real SECRET_KEY/ADMIN_URL come from the runtime environment. No "|| true":
+# a failed collectstatic must fail the build, not ship an image without static files.
 RUN DJANGO_SETTINGS_MODULE=config.settings.production \
-    SECRET_KEY=build-only-key \
+    SECRET_KEY=build-only-collectstatic-key-never-used-at-runtime \
+    ADMIN_URL=build-only-admin/ \
     POSTGRES_HOST=localhost \
-    python manage.py collectstatic --noinput 2>/dev/null || true
+    python manage.py collectstatic --noinput
 
 # Cleanup
 RUN find /app -name "*.pyc" -delete && \

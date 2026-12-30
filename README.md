@@ -33,9 +33,11 @@ rarities, achievements, and a live aquarium dashboard.
 - **Leaderboards** — Track longest traps, highest scores, and records per species
 - **Fish Encyclopedia** — Pokédex-style collection tracker for all species
 - **Bilingual** — Full German and English support via `GAME_LANGUAGE` setting
-- **Privacy-First** — All IPs are SHA256-hashed by default, no external
-  resources loaded (GDPR-friendly), optional real IP display
-- **REST API** — Full read-only API for all game data
+- **Privacy-First** — IPs are shown only as keyed hashes (HMAC-SHA256 with a
+  key derived from your `SECRET_KEY`) by default, no external resources loaded
+  (GDPR-friendly), optional real IP display. The database keeps the raw IPs
+  (needed for IP lookups and to recompute hashes), so protect it accordingly.
+- **REST API** — Read-only API for all game data
 
 ## Prerequisites
 
@@ -54,17 +56,24 @@ cd endlessh-fisher
 
 # Configure environment
 cp .env.example .env
-# Edit .env with your InfluxDB connection details and secrets
+# Edit .env: InfluxDB connection details, and random values for
+# POSTGRES_PASSWORD and REDIS_PASSWORD (required), e.g. generated with:
+#   python3 -c "import secrets;print(secrets.token_urlsafe(48))"
+# (URL-safe: the Redis password is part of a redis:// URL)
 
 # Configure your endlessh servers
 cp servers.toml.example servers.toml
 # Edit servers.toml — set host_identifier to match your InfluxDB host tags
 
-# Start the stack — migrations, seeding, and server setup run automatically
+# Start the local stack — migrations, seeding, and server setup run automatically
 docker compose up -d
 
-# Open http://localhost:8000
+# Open http://localhost:8100
 ```
+
+> **The Quick Start stack is for your own machine only.** `docker-compose.yml`
+> runs Django with `DEBUG=True` and binds every port to `127.0.0.1`. To run
+> Endlessh Fisher on a server, use one of the production setups below.
 
 The Docker entrypoint automatically handles `migrate`, `seed_game_data`, and
 `setup_servers` on every container start. These commands are idempotent and
@@ -76,16 +85,18 @@ only add a few seconds to startup. No manual initialization needed.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `SECRET_KEY` | Yes | — | Django secret key |
+| `SECRET_KEY` | Yes | — | Django secret key, random, 32+ characters (also keys the IP hashes; after a change run `manage.py rehash_ips`) |
 | `ALLOWED_HOSTS` | Yes | — | Comma-separated hostnames |
-| `ADMIN_URL` | Yes | — | Secret path for Django admin |
+| `ADMIN_URL` | Yes | — | Secret path for Django admin, ending in `/` (not `admin/`) |
 | `POSTGRES_PASSWORD` | Yes | — | PostgreSQL password |
-| `REDIS_PASSWORD` | Yes | — | Redis password |
+| `REDIS_PASSWORD` | Yes | — | Redis password (also for the local stack) |
 | `INFLUXDB_URL` | Yes | — | InfluxDB URL (e.g. `http://influxdb:8086`) |
 | `INFLUXDB_TOKEN` | Yes | — | InfluxDB API token |
 | `INFLUXDB_ORG` | Yes | — | InfluxDB organization |
 | `INFLUXDB_BUCKET` | Yes | — | InfluxDB bucket with endlessh metrics |
 | `SHOW_REAL_IP` | No | `false` | Show real IPs instead of hashes |
+| `TRUSTED_PROXIES` | No | empty | Comma-separated IPs/CIDRs of your reverse proxy (e.g. the Traefik container IP). `X-Forwarded-For` is only used for requests from these; empty = never, so behind a proxy all clients share one rate-limit bucket |
+| `BACKEND_BIND` | No | `127.0.0.1` | Host address for port 8100 in `docker-compose.prod.yml` |
 | `GAME_LANGUAGE` | No | `de` | UI language: `de` or `en` |
 | `ABUSEIPDB_API_KEY` | No | — | AbuseIPDB API key for IP lookups |
 
@@ -123,7 +134,9 @@ Two Docker Compose configs are provided:
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-Exposes port 8000. Put Nginx, Caddy, or any reverse proxy in front.
+Listens on `127.0.0.1:8100`. Put Nginx, Caddy, or any reverse proxy on the
+same host in front. If your proxy runs elsewhere, set `BACKEND_BIND=0.0.0.0`
+and firewall the port (Docker port publishing bypasses ufw).
 
 ### Traefik with Blue-Green Deployment
 
@@ -141,8 +154,20 @@ Both production configs include hardening out of the box:
 - **`no-new-privileges`** on all services
 - **`cap_drop: ALL`** with minimal capabilities re-added per service
 - **Internal network** for database and Redis (no outbound internet access)
+- **Required secrets**: compose refuses to start without `SECRET_KEY`,
+  `ADMIN_URL`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD`; Redis always runs
+  with a password, and cached values are HMAC-signed
+- **Rate limits** per client IP for anonymous visitors and a lockout after
+  5 failed admin logins (15 minutes); admin logins are logged as JSON lines
+  (`"type":"security"`) on stdout, IPs only as HMAC
 
 ### Updating
+
+> **⚠️ Upgrading from v1.x to v2.0?** v2.0 contains breaking changes. Add
+> `SECRET_KEY`, `ADMIN_URL`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD` to your
+> `.env` first (see the table above), otherwise the stack does not start.
+> Behind a reverse proxy also set `TRUSTED_PROXIES`. All details are in the
+> [CHANGELOG](CHANGELOG.md) under "Breaking Changes" and "Upgrade notes".
 
 After pulling new code, just rebuild — migrations and seeding run automatically:
 
@@ -196,11 +221,12 @@ endlessh-go → InfluxDB → [Celery Sync every 5min] → PostgreSQL → Django/
 
 ## Tech Stack
 
-- **Backend:** Django 6.0, Django REST Framework, Celery, Redis
+- **Backend:** Django 6.1, Django REST Framework, Celery, Redis
 - **Frontend:** HTMX, Alpine.js, Tailwind CSS (all self-hosted)
-- **Database:** PostgreSQL 18, Redis 8.6
+- **Database:** PostgreSQL 18, Redis 8.12
 - **Data Source:** InfluxDB 2.x (via influxdb-client)
-- **Runtime:** Python 3.14, Gunicorn, Docker
+- **Runtime:** Python 3.15, Gunicorn, Docker; dependencies locked with
+  [uv](https://docs.astral.sh/uv/) (`uv.lock`)
 
 ## Management Commands
 
@@ -226,7 +252,9 @@ docker compose exec backend python manage.py setup_servers --dry-run
 
 ## API Endpoints
 
-All endpoints are read-only (GET):
+All endpoints are read-only (GET), except `POST /api/v1/achievements/ack/`,
+which needs a logged-in admin session. The API accepts session login only
+(no HTTP Basic authentication).
 
 | Endpoint | Description |
 |----------|-------------|

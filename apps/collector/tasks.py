@@ -1,6 +1,5 @@
 """Celery tasks for syncing InfluxDB data into the game database."""
 
-import hashlib
 import logging
 from datetime import timedelta
 
@@ -13,7 +12,9 @@ from django.utils import timezone
 from apps.achievements.engine import evaluate_all_achievements
 from apps.aquarium.models import CaughtBot, CountryStats, DailyStats, FishSpecies, Server
 from apps.aquarium.services import calculate_score, classify_fish
+from apps.core.security import hash_ip
 
+from .counters import keep_highest
 from .influx_client import query_bot_connections, query_global_totals, query_trapped_times
 from .models import SyncState
 
@@ -21,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 def _hash_ip(ip: str) -> str:
-    return hashlib.sha256(ip.encode()).hexdigest()
+    return hash_ip(ip)
 
 
 # ISO 3166-1 alpha-2 country code mapping for InfluxDB country names
@@ -101,6 +102,15 @@ def sync_bot_data(self):
         updated_count = 0
 
         with transaction.atomic():
+            # Values already stored per bot: endlessh counters reset on restart,
+            # the stored values must not shrink (CM TODO #11666).
+            fingerprints = [f"{c['host']}:{c['ip']}" for c in connections if c.get("ip")]
+            stored = {
+                fp: (secs, count)
+                for fp, secs, count in CaughtBot.objects.filter(
+                    influx_fingerprint__in=fingerprints
+                ).values_list("influx_fingerprint", "trapped_seconds", "connection_count")
+            }
             for conn in connections:
                 ip = conn["ip"]
                 host = conn["host"]
@@ -109,7 +119,8 @@ def sync_bot_data(self):
 
                 server = servers[host]
                 fingerprint = f"{host}:{ip}"
-                trapped_seconds = trapped_times.get(fingerprint, 0)
+                stored_secs, stored_count = stored.get(fingerprint, (None, None))
+                trapped_seconds = keep_highest(stored_secs, trapped_times.get(fingerprint, 0))
                 species = classify_fish(trapped_seconds)
                 score = calculate_score(species, trapped_seconds)
                 ip_hash = _hash_ip(ip)
@@ -126,7 +137,9 @@ def sync_bot_data(self):
                     "geohash": (conn.get("geohash", "") or "")[:24],
                     "local_port": int(conn.get("local_port", 22) or 22),
                     "trapped_seconds": trapped_seconds,
-                    "connection_count": int(conn.get("open_count", 1)),
+                    "connection_count": int(
+                        keep_highest(stored_count, int(conn.get("open_count", 1)))
+                    ),
                     "last_seen": conn["time"],
                     "score": score,
                 }

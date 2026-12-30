@@ -23,7 +23,7 @@
 <div class="game-card" style="margin-bottom: 2rem; padding: 1rem 1.5rem;"
      id="daily-challenges-container"
      hx-get="{% url 'htmx:daily-challenges' %}"
-     hx-trigger="every 60s, challenges-updated from:body"
+     hx-trigger="every 60s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document, challenges-updated from:body"
      hx-swap="innerHTML">
     {% include "components/daily_challenges.html" %}
 </div>
@@ -46,7 +46,7 @@
             &#x1F4E1; {{ "Live-Fänge"|t }}
         </h3>
         <div hx-get="{% url 'htmx:activity-feed' %}"
-             hx-trigger="every 15s"
+             hx-trigger="every 15s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document"
              hx-swap="innerHTML">
             {% include "components/activity_feed.html" %}
         </div>

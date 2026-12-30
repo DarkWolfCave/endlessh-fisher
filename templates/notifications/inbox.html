@@ -24,7 +24,7 @@
             &#x2714; {{ "Alle gelesen"|t }}
         </button>
         {% endif %}
-        {% if notifications %}
+        {% if notifications and user.is_staff %}
         <button hx-post="{% url 'notifications-htmx:delete-all' %}"
                 hx-target="#notification-list"
                 hx-swap="innerHTML"

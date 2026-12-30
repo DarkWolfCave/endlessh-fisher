@@ -7,8 +7,9 @@ from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
-from django.utils.html import strip_tags
 from django.views.decorators.http import require_POST
+
+from apps.core.security import client_ip, rate_limited
 
 from .models import CaughtBot
 from .services import check_rare_fish_alerts, get_pond_fish
@@ -63,8 +64,12 @@ def catch_ticker(request):
 
 
 def rare_alert(request):
-    """Rare fish alert toast - polled every 30s."""
-    alerts = check_rare_fish_alerts()
+    """Rare fish alert toast - polled every 30s.
+
+    Alerts are marked as seen only for real HTMX polls (HX-Request header),
+    so crawlers or link prefetchers hitting the URL do not use them up.
+    """
+    alerts = check_rare_fish_alerts(mark_seen=request.headers.get("HX-Request") == "true")
     return render(request, "components/rare_alert.html", {
         "alerts": alerts,
         "alerts_json": json.dumps(alerts),
@@ -74,7 +79,9 @@ def rare_alert(request):
 @require_POST
 def collect_treasure_view(request):
     """Collect a treasure from the pond. Returns JSON."""
-    treasure_id = strip_tags(request.POST.get("treasure_id", ""))[:64]
+    # Cut first, validate in collect_treasure (16 hex chars); no tag
+    # stripping on unbounded input needed for an id.
+    treasure_id = request.POST.get("treasure_id", "")[:64]
     if not treasure_id:
         return JsonResponse({"error": "Missing treasure_id"}, status=400)
 
@@ -101,37 +108,53 @@ def daily_challenges(request):
     })
 
 
+def _is_known_bot_ip(ip: str) -> bool:
+    """Only IPs the game has seen (caught bots or fish in the live pond)."""
+    if CaughtBot.objects.filter(ip_address=ip).exists():
+        return True
+    return any(f.get("ip_hash") == ip for f in get_pond_fish().get("fish", []))
+
+
 def ip_lookup(request):
     """IP intelligence lookup — returns HTMX partial or JSON.
 
-    Only available when SHOW_REAL_IP=true.
-    Rate-limited to 10 lookups per minute.
+    Only available when SHOW_REAL_IP=true, and only for IPs of trapped bots
+    (not an open proxy to the lookup services for arbitrary addresses).
+    Rate-limited per client (10/min) and globally (30/min) to protect the
+    AbuseIPDB quota.
     """
     if not settings.SHOW_REAL_IP:
         return HttpResponseForbidden("IP lookup disabled")
 
-    ip = strip_tags(request.GET.get("ip", ""))[:45]
-    if not ip:
+    raw = request.GET.get("ip", "")[:64].strip()
+    if not raw:
         return render(request, "components/ip_lookup_result.html", {
             "error": "missing_ip",
         })
 
-    # Validate IP format
+    # Validate IP format. Scope IDs ("fe80::1%eth0") are refused: the scope
+    # part is free text and would end up in the lookup URLs.
     try:
-        ipaddress.ip_address(ip)
+        if "%" in raw:
+            raise ValueError("scope id")
+        ip = str(ipaddress.ip_address(raw))  # canonical form only
     except ValueError:
         return render(request, "components/ip_lookup_result.html", {
             "error": "invalid_ip",
         })
 
-    # Rate limit: 10 lookups per minute
-    rate_key = "endlessh:ip_lookup_rate"
-    count = cache.get(rate_key, 0)
-    if count >= 10:
+    if not _is_known_bot_ip(ip):
+        return render(request, "components/ip_lookup_result.html", {
+            "error": "invalid_ip",
+        })
+
+    # Rate limit: 10 lookups per minute per client, 30 per minute overall
+    if rate_limited("ip_lookup", client_ip(request), 10, 60) or rate_limited(
+        "ip_lookup_global", "all", 30, 60
+    ):
         return render(request, "components/ip_lookup_result.html", {
             "error": "rate_limited",
         })
-    cache.set(rate_key, count + 1, 60)
 
     from .ip_lookup_service import lookup_ip
     result = lookup_ip(ip)

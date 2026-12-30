@@ -2,6 +2,88 @@
 
 All notable changes to Endlessh Fisher are documented here.
 
+## [2.0.0] - 2026-12-30
+
+Major release: existing installations must add new required values to `.env`
+before updating (see "Upgrade notes" below), otherwise the stack does not start.
+
+### Breaking Changes
+
+- **New required `.env` values**: `SECRET_KEY`, `ADMIN_URL`, `POSTGRES_PASSWORD`
+  and `REDIS_PASSWORD` have no defaults any more. Without them neither the
+  production configs nor the local `docker-compose.yml` start.
+- **Quick Start ports bound to `127.0.0.1`** (`docker-compose.yml`), and
+  `docker-compose.prod.yml` listens on `127.0.0.1:8100` by default
+  (`BACKEND_BIND=0.0.0.0` restores network access for a remote proxy).
+- **API**: HTTP Basic authentication removed (session login only),
+  `POST /api/v1/achievements/ack/` requires an admin session, and the fields
+  `ip_hash` and `host_identifier` are no longer returned.
+- **Behind a reverse proxy** set `TRUSTED_PROXIES`, otherwise all visitors
+  share one rate-limit bucket.
+- **Python 3.15** and `uv.lock` instead of `requirements/*.txt` (only relevant
+  if you run the app without Docker).
+
+### Security
+
+- **Quick Start stack no longer reachable from the network**: `docker-compose.yml`
+  binds Postgres, Redis and the app to `127.0.0.1`, Redis requires a password,
+  and no password has a built-in default any more.
+- **Signed cache values**: the Redis cache only unpickles values carrying an HMAC
+  made with your `SECRET_KEY` (a value planted in Redis is ignored).
+- **IP hashes are keyed** (HMAC-SHA256 instead of plain SHA-256, which could be
+  reversed for every IPv4 address) and no longer part of the API.
+- **Rate limits** per client IP, 256 KB request body limit, Content Security
+  Policy, admin login lockout (5 failures / 15 min) and JSON login log.
+- Notifications can only be deleted by a logged-in admin; secret achievements
+  stay hidden until unlocked; IP lookups only for trapped bot IPs.
+- **API accepts session login only**: HTTP Basic authentication is no longer
+  accepted (it allowed guessing admin passwords past the login lockout). The
+  achievement acknowledge endpoint (`POST /api/v1/achievements/ack/`) needs a
+  logged-in admin session.
+- `X-Forwarded-For` is only trusted from the addresses in `TRUSTED_PROXIES`.
+- Live pond script escapes all dynamic values and only follows http(s) links.
+
+### Changed
+
+- **API responses**: `/api/v1/catches/` no longer contains `ip_hash`, server
+  responses no longer contain `host_identifier`, inactive servers are not
+  returned in the server detail, dashboard stats are cached for 60 s, and
+  invalid integer parameters no longer cause a server error (500).
+- **Python 3.15** runtime (Docker base image `python:3.15-slim`).
+- **All Python dependencies are locked** in `uv.lock` (with hashes) and
+  installed with `uv`; the `requirements/` directory was removed.
+- Updated base images: PostgreSQL 18.7, Redis 8.12; Django 6.1.
+- Vendored frontend libraries: htmx 2.0.11, Alpine.js 3.17.6.
+- The Docker build accepts a `CACHEBUST` build argument to force a fresh
+  `apt-get upgrade` layer.
+
+### Fixed
+
+- **Fish no longer shrink after an endlessh restart**: endlessh-go resets its
+  per-IP counters on restart; the stored trap time and connection count of a
+  bot are now never lowered by the sync.
+- **Pond activity sampling**: at most one sample per 15 s and capped at one
+  week, instead of one sample per page request (which also skewed the treasure
+  spawn thresholds).
+- **Dashboard modals** no longer leak a keyboard listener on every open.
+- **Background polls pause on hidden tabs** (dashboard and global layout
+  polls) and refresh immediately when the tab becomes visible again.
+
+### Upgrade notes
+
+- Required in `.env`: `SECRET_KEY` (random, 32+ characters), `ADMIN_URL` (not
+  `admin/`, ending in `/`), `POSTGRES_PASSWORD`, `REDIS_PASSWORD`. The stack
+  refuses to start without them, also the local `docker-compose.yml`.
+- Migration `aquarium.0009` recomputes all IP hashes automatically. After a later
+  `SECRET_KEY` change run `python manage.py rehash_ips`.
+- `docker-compose.prod.yml` now listens on `127.0.0.1:8100`; set
+  `BACKEND_BIND=0.0.0.0` if your proxy runs on another machine.
+- Behind a reverse proxy, set `TRUSTED_PROXIES` to its address/CIDR; otherwise
+  all clients share the proxy's rate-limit bucket. `X-Forwarded-For` from any
+  other source is ignored.
+- Cached values from older versions are discarded once (the pond activity
+  statistics start fresh).
+
 ## [1.4.5] - 2026-03-28
 
 ### Fixed

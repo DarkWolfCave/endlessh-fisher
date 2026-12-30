@@ -19,16 +19,16 @@ x-traefik-labels: &traefik-labels
 x-backend-env: &backend-env
   - PYTHONUNBUFFERED=1
   - DJANGO_SETTINGS_MODULE=config.settings.production
-  - SECRET_KEY=${SECRET_KEY}
+  - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
   - ALLOWED_HOSTS=${ALLOWED_HOSTS}
-  - ADMIN_URL=${ADMIN_URL}
+  - ADMIN_URL=${ADMIN_URL:?set ADMIN_URL in .env}
   - POSTGRES_DB=${POSTGRES_DB:-endlessh_fisher}
   - POSTGRES_USER=${POSTGRES_USER:-endlessh_fisher}
-  - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+  - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
   - POSTGRES_HOST=postgres
-  - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/1
-  - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
-  - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/0
+  - REDIS_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/1
+  - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+  - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
   - INFLUXDB_URL=${INFLUXDB_URL}
   - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
   - INFLUXDB_ORG=${INFLUXDB_ORG}
@@ -36,6 +36,8 @@ x-backend-env: &backend-env
   - SHOW_REAL_IP=${SHOW_REAL_IP:-false}
   - GAME_LANGUAGE=${GAME_LANGUAGE:-de}
   - ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY:-}
+  # Address/CIDR list of your reverse proxy; X-Forwarded-For only counts from there
+  - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
   - TRAEFIK_TLS=${TRAEFIK_TLS:-true}
 
 x-backend-common: &backend-common
@@ -52,6 +54,16 @@ x-backend-common: &backend-common
     - 1.1.1.1
     - 8.8.8.8
   environment: *backend-env
+  deploy:
+    resources:
+      limits:
+        memory: 768M
+        pids: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
   volumes:
     - ./servers.toml:/app/servers.toml:ro
   depends_on:
@@ -71,7 +83,7 @@ x-backend-common: &backend-common
 
 services:
   postgres:
-    image: postgres:18.3-alpine@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     container_name: endlessh_fisher_postgres
     restart: unless-stopped
     security_opt:
@@ -87,7 +99,7 @@ services:
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-endlessh_fisher}
       - POSTGRES_USER=${POSTGRES_USER:-endlessh_fisher}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - ./data/postgres:/var/lib/postgresql
     healthcheck:
@@ -99,7 +111,7 @@ services:
       - endlessh_internal
 
   redis:
-    image: redis:8.6.2-alpine@sha256:c5e375abb885e6b2021c0377879e4890bf76f9065b8922ffc113f2b226b9fc17
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     container_name: endlessh_fisher_redis
     restart: unless-stopped
     security_opt:
@@ -111,7 +123,7 @@ services:
       - DAC_OVERRIDE
       - SETGID
       - SETUID
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     volumes:
       - ./data/redis:/data
     healthcheck:
@@ -151,6 +163,8 @@ services:
       traefik.http.services.endlessh-fisher.loadbalancer.healthcheck.path: /api/v1/health/
       traefik.http.services.endlessh-fisher.loadbalancer.healthcheck.hostname: ${GAME_DOMAIN}
 
+  # Celery needs outbound access (InfluxDB, IP lookups) but no Traefik
+  # route, so it sits on its own egress network instead of the proxy network.
   celery_worker:
     <<: *backend-common
     container_name: endlessh_fisher_celery_worker
@@ -159,11 +173,15 @@ services:
       resources:
         limits:
           memory: 512M
+          pids: 256
         reservations:
           memory: 128M
     labels: {}
     healthcheck:
       disable: true
+    networks:
+      - endlessh_egress
+      - endlessh_internal
 
   celery_beat:
     <<: *backend-common
@@ -172,6 +190,9 @@ services:
     labels: {}
     healthcheck:
       disable: true
+    networks:
+      - endlessh_egress
+      - endlessh_internal
 
 networks:
   traefik_ext:
@@ -180,3 +201,5 @@ networks:
   endlessh_internal:
     driver: bridge
     internal: true
+  endlessh_egress:
+    driver: bridge

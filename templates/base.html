@@ -1334,7 +1334,7 @@
                 <a href="{% url 'notifications:inbox' %}" class="nav-link notification-bell {% if 'notifications' in request.resolver_match.app_name %}active{% endif %}">
                     &#x1F514;
                     <span hx-get="{% url 'notifications-htmx:badge' %}"
-                          hx-trigger="load, every 30s"
+                          hx-trigger="load, every 30s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document"
                           hx-swap="innerHTML">
                         {% include "components/notification_badge.html" with unread_count=notification_unread_count %}
                     </span>
@@ -1346,7 +1346,7 @@
     <!-- Live Stats Bar (HTMX polling every 30s) -->
     <div class="stats-bar"
          hx-get="{% url 'htmx:stats-bar' %}"
-         hx-trigger="every 30s"
+         hx-trigger="every 30s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document"
          hx-swap="innerHTML">
         {% include "components/stats_bar.html" %}
     </div>
@@ -1355,7 +1355,7 @@
     <div class="rare-alert-container"
          id="rare-alert-container"
          hx-get="{% url 'htmx:rare-alert' %}"
-         hx-trigger="every 30s"
+         hx-trigger="every 30s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document"
          hx-swap="innerHTML">
     </div>
 
@@ -1363,7 +1363,7 @@
     <div class="notification-toast-container"
          id="notification-toast-container"
          hx-get="{% url 'notifications-htmx:toasts' %}"
-         hx-trigger="every 30s"
+         hx-trigger="every 30s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document"
          hx-swap="innerHTML">
     </div>
 
@@ -1375,7 +1375,7 @@
     <!-- Catch Ticker (fixed bottom bar, HTMX polling every 15s) -->
     <div class="catch-ticker"
          hx-get="{% url 'htmx:catch-ticker' %}"
-         hx-trigger="every 15s"
+         hx-trigger="every 15s [document.visibilityState === 'visible'], visibilitychange[document.visibilityState === 'visible'] from:document"
          hx-swap="innerHTML">
         {% include "components/catch_ticker.html" %}
     </div>

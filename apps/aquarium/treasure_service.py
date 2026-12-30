@@ -3,12 +3,12 @@
 import hashlib
 import json
 import random
+import re
 import time
 import uuid
 
 from django.core.cache import cache
 from django.utils import timezone
-from django.utils.html import strip_tags
 
 from django.conf import settings
 
@@ -25,6 +25,8 @@ def _localized(obj, field):
     if val:
         return val
     return getattr(obj, f"{field}_de", "")
+
+_TREASURE_ID_RE = re.compile(r"[0-9a-f]{16}")
 
 # Treasures expire after 90s if not collected (urgency!)
 TREASURE_MAX_AGE_SECONDS = 90
@@ -45,17 +47,29 @@ _SPAWN_COOLDOWN_KEY = "endlessh:treasure_spawn_cd"
 _ACTIVITY_KEY = "endlessh:pond_activity"
 _ACTIVITY_TTL = 7 * 24 * 3600  # 7 days
 _ACTIVITY_WARMUP = 200  # Samples before percentiles are reliable (~50 min)
+# At most one sample per window, no matter how many tabs/clients poll.
+# Without this, every request of every visitor added an entry (the ring grew
+# with traffic, not with time, and skewed the percentiles).
+_ACTIVITY_SAMPLE_SECONDS = 15
+_ACTIVITY_TICK_KEY = "endlessh:pond_activity:tick"
+# Hard cap: one week of 15-second samples.
+_ACTIVITY_MAX_SAMPLES = _ACTIVITY_TTL // _ACTIVITY_SAMPLE_SECONDS
 
 
 def record_pond_activity(fish_count: int) -> None:
     """Record current fish count into the rolling histogram.
 
-    Called on every pond poll (~15s). Stores a compact histogram
-    in Redis: {"buckets": {"0": 500, "3": 120, ...}, "total": 5000,
-    "ring": [...last 40320 timestamps+values for 7d rolling window...]}
+    Takes at most one sample per _ACTIVITY_SAMPLE_SECONDS (cache.add is
+    atomic, so parallel requests cannot both pass). Stores a compact
+    histogram in Redis: {"buckets": {"0": 500, "3": 120, ...}, "total": 5000,
+    "ring": [...(timestamp, value) for the 7d rolling window...]}
     """
-    data = cache.get(_ACTIVITY_KEY)
     now = time.time()
+    bucket = int(now // _ACTIVITY_SAMPLE_SECONDS)
+    if not cache.add(f"{_ACTIVITY_TICK_KEY}:{bucket}", 1, _ACTIVITY_SAMPLE_SECONDS * 2):
+        return  # this window already has its sample
+
+    data = cache.get(_ACTIVITY_KEY)
     if not data:
         data = {"buckets": {}, "total": 0, "ring": []}
 
@@ -64,12 +78,14 @@ def record_pond_activity(fish_count: int) -> None:
     data["total"] = data.get("total", 0) + 1
     data["ring"].append((now, int(fish_count)))
 
-    # Prune entries older than 7 days from ring + adjust buckets
+    # Prune entries older than 7 days and beyond the hard cap; adjust buckets
     cutoff = now - _ACTIVITY_TTL
+    ring = data["ring"]
+    overflow = max(0, len(ring) - _ACTIVITY_MAX_SAMPLES)
     expired = []
     kept = []
-    for ts, val in data["ring"]:
-        if ts < cutoff:
+    for i, (ts, val) in enumerate(ring):
+        if i < overflow or ts < cutoff:
             expired.append(val)
         else:
             kept.append((ts, val))
@@ -287,9 +303,9 @@ def collect_treasure(pond_treasure_id: str) -> dict | None:
 
     Returns collection details on success, None if unavailable.
     """
-    # Sanitize input
-    pond_treasure_id = strip_tags(str(pond_treasure_id))[:64]
-    if not pond_treasure_id:
+    # Validate input: ids are 16 hex chars (uuid4().hex[:16], see spawn)
+    pond_treasure_id = str(pond_treasure_id)[:64]
+    if not _TREASURE_ID_RE.fullmatch(pond_treasure_id):
         return None
 
     now = timezone.now()

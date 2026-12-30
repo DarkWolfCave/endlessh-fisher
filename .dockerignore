@@ -7,7 +7,10 @@ data/
 
 # Environment & Config (user-specific)
 .env
+.env.*
 *.env.local
+*.pem
+*.key
 servers.toml
 
 # IDE

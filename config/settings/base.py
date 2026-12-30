@@ -3,13 +3,18 @@ Base settings for Endlessh Fisher project.
 Shared between development and production.
 """
 
+import ipaddress
 import os
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 # SECURITY WARNING: keep the secret key used in production secret!
+# The fallback only serves local development/tests; production.py refuses to
+# start without a real value (see _require_secret_key there).
 SECRET_KEY = os.environ.get("SECRET_KEY", "insecure-dev-key-change-in-production")
 
 DEBUG = False
@@ -43,6 +48,9 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "apps.core.admin_guard.AdminLoginGuardMiddleware",
+    "apps.core.middleware.RateLimitMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -83,6 +91,8 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": os.environ.get("REDIS_URL", "redis://redis:6379/1"),
+        # Pickle with an HMAC tag: a value planted in Redis is never unpickled.
+        "OPTIONS": {"serializer": "apps.core.cache_serializer.SignedPickleSerializer"},
     }
 }
 
@@ -110,13 +120,71 @@ STORAGES = {
     },
 }
 
+# Request body limits: the app only takes tiny form posts (IDs); the admin
+# needs a bit more for bulk actions. Django's default is 2.5 MB.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 256 * 1024
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 2000
+FILE_UPLOAD_MAX_MEMORY_SIZE = 256 * 1024
+
+# Admin URL (production.py requires a non-default value)
+ADMIN_URL = os.environ.get("ADMIN_URL", "admin/")
+
+# Client IP: addresses/CIDRs of the reverse proxies in front of the app,
+# comma-separated (e.g. "172.18.0.200/32" or "10.0.0.0/8"). X-Forwarded-For is
+# used only for requests coming from one of them. Empty = never trusted, every
+# request counts with its socket address (with a proxy in front, all clients
+# then share the proxy's rate-limit bucket).
+TRUSTED_PROXIES = [
+    p.strip() for p in os.environ.get("TRUSTED_PROXIES", "").split(",") if p.strip()
+]
+for _proxy in TRUSTED_PROXIES:
+    try:
+        ipaddress.ip_network(_proxy, strict=False)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"TRUSTED_PROXIES: invalid address/CIDR {_proxy!r}") from exc
+
+# Per-client rate limits for anonymous visitors (requests per minute).
+# One open dashboard tab polls ~20 requests/minute.
+RATE_LIMIT_ENABLED = os.environ.get("RATE_LIMIT_ENABLED", "true").lower() in ("true", "1", "yes")
+RATE_LIMIT_READ_PER_MINUTE = int(os.environ.get("RATE_LIMIT_READ_PER_MINUTE", "300"))
+RATE_LIMIT_WRITE_PER_MINUTE = int(os.environ.get("RATE_LIMIT_WRITE_PER_MINUTE", "30"))
+
+# Admin login brute-force guard (apps/core/admin_guard.py)
+ADMIN_LOGIN_MAX_FAILURES = 5
+ADMIN_LOGIN_LOCKOUT_SECONDS = 900
+
+# Content Security Policy (Django 6 built-in middleware). No external
+# resources are loaded. 'unsafe-inline' is needed for the inline script and
+# many inline styles in the templates, 'unsafe-eval' for Alpine.js (standard
+# build). The policy still blocks foreign script/style/connect sources,
+# plugins, <base> hijacking and framing.
+SECURE_CSP = {
+    "default-src": ["'self'"],
+    "script-src": ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+    "style-src": ["'self'", "'unsafe-inline'"],
+    "img-src": ["'self'", "data:"],
+    "font-src": ["'self'"],
+    "connect-src": ["'self'"],
+    "object-src": ["'none'"],
+    "base-uri": ["'self'"],
+    "form-action": ["'self'"],
+    "frame-ancestors": ["'none'"],
+}
+
 # Default primary key field type
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# REST Framework
+# REST Framework (public API is read-only; anonymous requests are rate
+# limited by apps.core.middleware.RateLimitMiddleware)
 REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
+    # Session only. DRF's default also enables HTTP Basic auth, which would
+    # let anyone guess admin passwords via the API, past the admin login
+    # guard and without login events. No client of this API uses Basic auth.
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],

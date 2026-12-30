@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load game_tags %}
 
-{% block title %}{{ achievement|lang:"name" }} - {{ GAME_NAME }}{% endblock %}
+{% block title %}{% if hidden %}{{ "Geheim"|t }}{% else %}{{ achievement|lang:"name" }}{% endif %} - {{ GAME_NAME }}{% endblock %}
 
 {% block content %}
 <div style="margin-bottom: 1.5rem;">
@@ -9,6 +9,14 @@
 </div>
 
 <div class="game-card" style="max-width: 500px; text-align: center;">
+    {% if hidden %}
+    <span style="font-size: 4rem;">&#x2753;</span>
+    <h2 style="font-size: 1.5rem; font-weight: 700; margin-top: 0.5rem; color: var(--color-text-muted);">{{ "Geheim"|t }}</h2>
+    <span class="badge badge-{{ achievement.rarity }}" style="margin-top: 0.5rem;">
+        {{ achievement.rarity|rarity_de }}
+    </span>
+    <p style="color: var(--color-text-muted); margin-top: 1rem;">???</p>
+    {% else %}
     <span style="font-size: 4rem;">&#x1F3C5;</span>
     <h2 style="font-size: 1.5rem; font-weight: 700; margin-top: 0.5rem;">{{ achievement|lang:"name" }}</h2>
     <span class="badge badge-{{ achievement.rarity }}" style="margin-top: 0.5rem;">
@@ -20,6 +28,7 @@
         <div style="font-weight: 700; font-size: 1.25rem; color: var(--color-accent);">{{ achievement.threshold|floatformat:0 }}</div>
         <div style="font-size: 0.75rem; color: var(--color-text-muted);">{{ achievement.get_metric_display }}</div>
     </div>
+    {% endif %}
     <div style="margin-top: 1rem; font-size: 0.875rem; color: var(--color-legendary);">
         {{ achievement.points }} {{ "Punkte"|t }}
     </div>

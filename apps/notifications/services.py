@@ -2,11 +2,16 @@
 
 import logging
 
-from django.utils.html import strip_tags
+from apps.core.security import InputSanitizer
 
 from .models import Notification
 
 logger = logging.getLogger(__name__)
+
+
+def _clean(value: str, max_length: int) -> str:
+    """Bounded strip_tags + cut, never leaves a half tag (see InputSanitizer)."""
+    return InputSanitizer.sanitize_string(value, max_length=max_length)
 
 MAX_TITLE_LENGTH = 200
 MAX_MESSAGE_LENGTH = 500
@@ -35,15 +40,15 @@ def create_notification(
       - collector/tasks.py (rare fish catches)
     """
     return Notification.objects.create(
-        category=strip_tags(category)[:20],
-        title=strip_tags(title)[:MAX_TITLE_LENGTH],
-        title_de=strip_tags(title_de)[:MAX_TITLE_LENGTH],
-        message=strip_tags(message)[:MAX_MESSAGE_LENGTH],
-        message_de=strip_tags(message_de)[:MAX_MESSAGE_LENGTH],
+        category=_clean(category, 20),
+        title=_clean(title, MAX_TITLE_LENGTH),
+        title_de=_clean(title_de, MAX_TITLE_LENGTH),
+        message=_clean(message, MAX_MESSAGE_LENGTH),
+        message_de=_clean(message_de, MAX_MESSAGE_LENGTH),
         emoji=emoji[:10],
-        rarity=strip_tags(rarity)[:20],
-        rarity_color=strip_tags(rarity_color)[:7],
-        achievement_slug=strip_tags(achievement_slug)[:80],
+        rarity=_clean(rarity, 20),
+        rarity_color=_clean(rarity_color, 7),
+        achievement_slug=_clean(achievement_slug, 80),
         challenge_id=challenge_id,
         caught_bot_id=caught_bot_id,
     )

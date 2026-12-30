@@ -1,6 +1,7 @@
 """DRF API views for achievements."""
 
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 from apps.achievements.models import Achievement, UnlockedAchievement
@@ -15,10 +16,11 @@ def achievement_list(request):
     data = []
     for a in achievements:
         unlock = getattr(a, "unlock_record", None)
+        hidden = a.is_secret and unlock is None  # secret until unlocked
         data.append({
-            "slug": a.slug,
-            "name_de": a.name_de,
-            "description_de": a.description_de,
+            "slug": None if hidden else a.slug,
+            "name_de": "Geheim" if hidden else a.name_de,
+            "description_de": "???" if hidden else a.description_de,
             "category": a.category.name_de,
             "rarity": a.rarity,
             "points": a.points,
@@ -51,10 +53,14 @@ def pending_toasts(request):
 
 
 @api_view(["POST"])
+@permission_classes([IsAdminUser])
 def acknowledge_toast(request):
-    """Mark achievement notification as seen."""
-    slug = request.data.get("slug")
-    if not slug:
+    """Mark achievement notification as seen (admin only: changes global state).
+
+    The permission check runs before the body is parsed.
+    """
+    slug = request.data.get("slug") if hasattr(request.data, "get") else None
+    if not slug or not isinstance(slug, str):
         return Response({"error": "slug required"}, status=400)
 
     updated = UnlockedAchievement.objects.filter(

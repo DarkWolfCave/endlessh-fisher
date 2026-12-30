@@ -3,8 +3,9 @@
 import ipaddress
 import json
 import logging
-import urllib.request
 import urllib.error
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
@@ -26,6 +27,8 @@ _REQUEST_TIMEOUT = 10  # seconds
 
 def _is_public_ip(ip_str: str) -> bool:
     """Check if IP is a valid public (non-private, non-reserved) address."""
+    if "%" in str(ip_str):  # IPv6 scope id: free text, never sent upstream
+        return False
     try:
         addr = ipaddress.ip_address(ip_str)
         return addr.is_global and not addr.is_reserved
@@ -51,7 +54,7 @@ def _fetch_json(url: str, headers: dict | None = None) -> dict | None:
 
 def _fetch_shodan(ip: str) -> dict:
     """Query Shodan InternetDB (free, no auth)."""
-    data = _fetch_json(f"https://internetdb.shodan.io/{ip}")
+    data = _fetch_json(f"https://internetdb.shodan.io/{urllib.parse.quote(ip, safe='')}")
     if not data:
         return {"available": False}
 
@@ -73,10 +76,8 @@ def _fetch_abuseipdb(ip: str) -> dict:
     if not api_key:
         return {"available": False, "reason": "no_key"}
 
-    url = (
-        f"https://api.abuseipdb.com/api/v2/check"
-        f"?ipAddress={ip}&maxAgeInDays=90&verbose"
-    )
+    query = urllib.parse.urlencode({"ipAddress": ip, "maxAgeInDays": 90})
+    url = f"https://api.abuseipdb.com/api/v2/check?{query}&verbose"
     req = urllib.request.Request(url, headers={
         "User-Agent": "EndlesshFisher/1.0",
         "Key": api_key,
@@ -104,7 +105,7 @@ def _fetch_abuseipdb(ip: str) -> dict:
     d = data["data"]
     return {
         "available": True,
-        "abuse_score": d.get("abuseConfidenceScore", 0),
+        "abuse_score": _as_percent(d.get("abuseConfidenceScore", 0)),
         "total_reports": d.get("totalReports", 0),
         "distinct_users": d.get("numDistinctUsers", 0),
         "isp": d.get("isp", ""),
@@ -115,6 +116,14 @@ def _fetch_abuseipdb(ip: str) -> dict:
         "country_code": d.get("countryCode", ""),
         "last_reported": d.get("lastReportedAt", ""),
     }
+
+
+def _as_percent(value) -> int:
+    """Clamp an upstream score to an int 0-100 (it ends up in a style attribute)."""
+    try:
+        return max(0, min(100, int(value)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def lookup_ip(ip_address: str) -> dict:
@@ -132,6 +141,8 @@ def lookup_ip(ip_address: str) -> dict:
             "shodan": {"available": False},
             "abuseipdb": {"available": False},
         }
+
+    ip_address = str(ipaddress.ip_address(ip_address))  # canonical form
 
     # Check cache first
     cache_key = f"{_CACHE_PREFIX}{ip_address}"

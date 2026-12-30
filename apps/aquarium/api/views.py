@@ -1,5 +1,6 @@
 """DRF API views for aquarium."""
 
+from django.core.cache import cache
 from django.db.models import Sum
 from rest_framework import generics
 from rest_framework.decorators import api_view
@@ -16,6 +17,16 @@ from .serializers import (
 )
 
 
+_DASHBOARD_CACHE_KEY = "endlessh:api_dashboard_stats"
+
+
+def _int_param(request, name: str, default: int, upper: int) -> int:
+    try:
+        return max(1, min(int(request.query_params.get(name, default)), upper))
+    except (TypeError, ValueError):
+        return default
+
+
 @api_view(["GET"])
 def health_check(request):
     """Health check endpoint for Docker/Traefik."""
@@ -24,7 +35,10 @@ def health_check(request):
 
 @api_view(["GET"])
 def dashboard_stats(request):
-    """Aggregated dashboard statistics."""
+    """Aggregated dashboard statistics (cached 60s; data changes every 5 min)."""
+    cached = cache.get(_DASHBOARD_CACHE_KEY)
+    if cached is not None:
+        return Response(cached)
     total_catches = CaughtBot.objects.count()
     active_traps = CaughtBot.objects.filter(is_active=True).count()
     total_score = CaughtBot.objects.aggregate(total=Sum("score"))["total"] or 0
@@ -33,19 +47,21 @@ def dashboard_stats(request):
     )
     total_countries = CountryStats.objects.count()
 
-    return Response({
+    data = {
         "total_catches": total_catches,
         "active_traps": active_traps,
         "total_score": total_score,
         "total_trapped_seconds": total_trapped,
         "total_countries": total_countries,
-    })
+    }
+    cache.set(_DASHBOARD_CACHE_KEY, data, 60)
+    return Response(data)
 
 
 @api_view(["GET"])
 def latest_catches(request):
     """Last N catches for activity feed."""
-    limit = min(int(request.query_params.get("limit", 10)), 50)
+    limit = _int_param(request, "limit", 10, 50)
     catches = CaughtBot.objects.select_related("species", "server")[:limit]
     serializer = CaughtBotSerializer(catches, many=True)
     return Response(serializer.data)
@@ -54,7 +70,7 @@ def latest_catches(request):
 @api_view(["GET"])
 def daily_stats(request):
     """Daily stats time series."""
-    days = min(int(request.query_params.get("days", 30)), 365)
+    days = _int_param(request, "days", 30, 365)
     stats = DailyStats.objects.select_related("server")[:days]
     serializer = DailyStatsSerializer(stats, many=True)
     return Response(serializer.data)
@@ -96,7 +112,7 @@ class ServerListView(generics.ListAPIView):
 
 
 class ServerDetailView(generics.RetrieveAPIView):
-    queryset = Server.objects.all()
+    queryset = Server.objects.filter(is_active=True)
     serializer_class = ServerSerializer
     lookup_field = "slug"
 

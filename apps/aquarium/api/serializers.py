@@ -34,7 +34,8 @@ class ServerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Server
         fields = [
-            "id", "slug", "name", "host_identifier", "description",
+            # host_identifier (honeypot hostname) is internal, not exposed
+            "id", "slug", "name", "description",
             "pond_theme", "is_active", "total_catches",
             "total_trapped_seconds", "unique_ips", "unique_countries",
         ]
@@ -54,7 +55,9 @@ class CaughtBotSerializer(serializers.ModelSerializer):
     class Meta:
         model = CaughtBot
         fields = [
-            "id", "ip_hash", "country_code", "country_name",
+            # ip_hash is not exposed: it would let anyone link bots across
+            # instances or brute-force IPs if the key ever leaked
+            "id", "country_code", "country_name",
             "trapped_seconds", "score", "first_seen", "last_seen",
             "is_active", "connection_count",
             "species_name", "species_rarity", "species_color", "server_name",

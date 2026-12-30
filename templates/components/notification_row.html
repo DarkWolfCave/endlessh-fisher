@@ -55,6 +55,7 @@
                     class="notification-action-btn"
                     title="{{ 'Gelesen'|t }}">&#x2714;</button>
             {% endif %}
+            {% if user.is_staff %}
             <button hx-post="{% url 'notifications-htmx:delete' %}"
                     hx-vals='{"notification_id": "{{ notification.id }}"}'
                     hx-target="#notification-{{ notification.id }}"
@@ -62,6 +63,7 @@
                     hx-confirm="{{ 'Wirklich löschen?'|t }}"
                     class="notification-action-btn notification-delete-btn"
                     title="{{ 'Löschen'|t }}">&times;</button>
+            {% endif %}
         </div>
     </div>
 </div>

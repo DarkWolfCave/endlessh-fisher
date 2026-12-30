@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.aquarium.models import CaughtBot, FishSpecies, Server
 from apps.collector.influx_client import query_active_bots, query_bot_connections
+from apps.core.security import hash_ip
 from apps.core.templatetags.game_tags import get_country_name, get_rarity_name
 
 
@@ -77,8 +78,8 @@ def _calculate_fish_size(trapped_seconds: float) -> str:
 
 
 def _hash_ip(ip: str) -> str:
-    """SHA256 hash of IP for DSGVO-compliant display."""
-    return hashlib.sha256(ip.encode()).hexdigest()
+    """Keyed hash of the IP for display (see apps.core.security.hash_ip)."""
+    return hash_ip(ip)
 
 
 def _compute_fish_position(fish_id: str) -> dict:
@@ -209,10 +210,11 @@ def get_pond_fish(force_refresh: bool = False) -> dict:
 
 # --- Rare Fish Alerts ---
 
-def check_rare_fish_alerts() -> list[dict]:
+def check_rare_fish_alerts(mark_seen: bool = True) -> list[dict]:
     """Check for new rare fish catches (epic+) since last alert check.
 
     Returns at most 3 alert dicts. Uses Redis to avoid duplicate alerts.
+    With mark_seen=False the alerts are returned but stay pending.
     """
     cache_key = "endlessh:rare_alert_seen"
     seen_ids = set(cache.get(cache_key) or [])
@@ -270,7 +272,7 @@ def check_rare_fish_alerts() -> list[dict]:
                 })
                 new_seen.add(alert_key)
 
-    if new_seen != seen_ids:
+    if mark_seen and new_seen != seen_ids:
         cache.set(cache_key, list(new_seen), 1800)
 
     # Deduplicate by ip_hash (same bot on multiple servers → 1 alert)

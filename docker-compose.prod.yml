@@ -1,23 +1,26 @@
 # Endlessh Fisher - Production Docker Compose
 #
-# Simple production setup — exposes port 8000.
-# Put your own reverse proxy (Nginx, Caddy, Traefik, etc.) in front.
+# Simple production setup: the app listens on 127.0.0.1:8100 on the host.
+# Put your own reverse proxy (Nginx, Caddy, ...) on the same host in front.
+# Proxy on another machine? Set BACKEND_BIND=0.0.0.0 and firewall the port
+# (Docker port publishing bypasses ufw). Set TRUSTED_PROXIES to the address
+# your proxy connects from, so rate limits see the real client IPs.
 #
 # For a Traefik + Blue-Green setup, see docker-compose.prod.traefik.yml
 
 x-backend-env: &backend-env
   - PYTHONUNBUFFERED=1
   - DJANGO_SETTINGS_MODULE=config.settings.production
-  - SECRET_KEY=${SECRET_KEY}
+  - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
   - ALLOWED_HOSTS=${ALLOWED_HOSTS}
-  - ADMIN_URL=${ADMIN_URL}
+  - ADMIN_URL=${ADMIN_URL:?set ADMIN_URL in .env}
   - POSTGRES_DB=${POSTGRES_DB:-endlessh_fisher}
   - POSTGRES_USER=${POSTGRES_USER:-endlessh_fisher}
-  - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+  - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
   - POSTGRES_HOST=postgres
-  - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/1
-  - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
-  - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/0
+  - REDIS_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/1
+  - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+  - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
   - INFLUXDB_URL=${INFLUXDB_URL}
   - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
   - INFLUXDB_ORG=${INFLUXDB_ORG}
@@ -25,6 +28,9 @@ x-backend-env: &backend-env
   - SHOW_REAL_IP=${SHOW_REAL_IP:-false}
   - GAME_LANGUAGE=${GAME_LANGUAGE:-de}
   - ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY:-}
+  - TRAEFIK_TLS=${TRAEFIK_TLS:-true}
+  # Address/CIDR list of your reverse proxy; X-Forwarded-For only counts from there
+  - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
 
 x-backend-common: &backend-common
   build:
@@ -40,6 +46,16 @@ x-backend-common: &backend-common
     - 1.1.1.1
     - 8.8.8.8
   environment: *backend-env
+  deploy:
+    resources:
+      limits:
+        memory: 768M
+        pids: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
   volumes:
     - ./servers.toml:/app/servers.toml:ro
   depends_on:
@@ -53,7 +69,7 @@ x-backend-common: &backend-common
 
 services:
   postgres:
-    image: postgres:18.3-alpine@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     container_name: endlessh_fisher_postgres
     restart: unless-stopped
     security_opt:
@@ -69,7 +85,7 @@ services:
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-endlessh_fisher}
       - POSTGRES_USER=${POSTGRES_USER:-endlessh_fisher}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - ./data/postgres:/var/lib/postgresql
     healthcheck:
@@ -81,7 +97,7 @@ services:
       - app_internal
 
   redis:
-    image: redis:8.6.2-alpine@sha256:c5e375abb885e6b2021c0377879e4890bf76f9065b8922ffc113f2b226b9fc17
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     container_name: endlessh_fisher_redis
     restart: unless-stopped
     security_opt:
@@ -93,7 +109,7 @@ services:
       - DAC_OVERRIDE
       - SETGID
       - SETUID
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     volumes:
       - ./data/redis:/data
     healthcheck:
@@ -108,7 +124,7 @@ services:
     <<: *backend-common
     container_name: endlessh_fisher_backend
     ports:
-      - "8100:8000"
+      - "${BACKEND_BIND:-127.0.0.1}:8100:8000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/"]
       interval: 30s
@@ -124,6 +140,7 @@ services:
       resources:
         limits:
           memory: 512M
+          pids: 256
         reservations:
           memory: 128M
     healthcheck:

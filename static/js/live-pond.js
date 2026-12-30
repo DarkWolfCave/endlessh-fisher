@@ -126,11 +126,11 @@
         var toast = document.createElement('div');
         toast.className = 'treasure-toast';
         toast.innerHTML =
-            '<span class="treasure-toast-emoji">' + data.emoji + '</span>' +
+            '<span class="treasure-toast-emoji">' + escapeHtml(data.emoji) + '</span>' +
             '<div class="treasure-toast-info">' +
-                '<span class="treasure-toast-label" style="color: ' + data.rarity_color + ';">' + _t('Schatz gefunden!') + '</span>' +
-                '<span class="treasure-toast-name">' + data.treasure_name + '</span>' +
-                '<span class="treasure-toast-points">+' + data.points + ' ' + _t('Punkte') + '</span>' +
+                '<span class="treasure-toast-label" style="color: ' + safeColor(data.rarity_color) + ';">' + _t('Schatz gefunden!') + '</span>' +
+                '<span class="treasure-toast-name">' + escapeHtml(data.treasure_name) + '</span>' +
+                '<span class="treasure-toast-points">+' + safeInt(data.points) + ' ' + _t('Punkte') + '</span>' +
             '</div>';
         document.body.appendChild(toast);
         setTimeout(function() {
@@ -139,10 +139,36 @@
         }, 3000);
     }
 
+    // Escapes text for HTML content AND quoted attribute values.
     function escapeHtml(str) {
-        var div = document.createElement('div');
-        div.textContent = str;
-        return div.innerHTML;
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // Only plain colors may go into a style attribute (#hex or var(--name)).
+    function safeColor(value) {
+        var v = String(value == null ? '' : value).trim();
+        if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^var\(--[a-zA-Z0-9-]+\)$/.test(v)) return v;
+        return 'inherit';
+    }
+
+    function safeInt(value) {
+        var n = parseInt(value, 10);
+        return isNaN(n) ? 0 : n;
+    }
+
+    // Links only to http(s) URLs (no javascript:/data: schemes).
+    function safeUrl(value) {
+        var v = String(value == null ? '' : value).trim();
+        return /^https?:\/\//i.test(v) ? v : '';
+    }
+
+    function safeToken(value) {
+        return String(value == null ? '' : value).replace(/[^a-z0-9_-]/gi, '');
     }
 
     function formatTipContent(escaped) {
@@ -162,11 +188,12 @@
         overlay.className = 'tip-modal-overlay';
 
         var sourceHtml = '';
-        if (tip.source_url) {
+        var sourceUrl = safeUrl(tip.source_url);
+        if (sourceUrl) {
             sourceHtml =
-                '<a class="tip-modal-source" href="' + escapeHtml(tip.source_url) +
+                '<a class="tip-modal-source" href="' + escapeHtml(sourceUrl) +
                 '" target="_blank" rel="noopener noreferrer">' +
-                escapeHtml(tip.source_label || tip.source_url) + ' &rarr;</a>';
+                escapeHtml(tip.source_label || sourceUrl) + ' &rarr;</a>';
         }
 
         var contentHtml = formatTipContent(escapeHtml(tip.content));
@@ -175,41 +202,44 @@
             '<div class="tip-modal">' +
                 '<div class="tip-modal-header">' +
                     '<div class="tip-modal-treasure">' +
-                        '<span class="tip-modal-emoji">' + data.emoji + '</span>' +
+                        '<span class="tip-modal-emoji">' + escapeHtml(data.emoji) + '</span>' +
                         '<div>' +
-                            '<span class="tip-modal-name" style="color: ' + data.rarity_color + ';">' +
+                            '<span class="tip-modal-name" style="color: ' + safeColor(data.rarity_color) + ';">' +
                                 escapeHtml(data.treasure_name) + '</span>' +
-                            '<span class="tip-modal-points">+' + data.points + ' ' + _t('Punkte') + '</span>' +
+                            '<span class="tip-modal-points">+' + safeInt(data.points) + ' ' + _t('Punkte') + '</span>' +
                         '</div>' +
                     '</div>' +
-                    '<button class="tip-modal-close" onclick="this.closest(\'.tip-modal-overlay\').remove()">&times;</button>' +
+                    '<button class="tip-modal-close">&times;</button>' +
                 '</div>' +
                 '<div class="tip-modal-body">' +
                     '<div class="tip-modal-category">' +
-                        '<span>' + tip.tip_emoji + '</span>' +
-                        '<span class="tip-modal-rarity tip-rarity-' + tip.rarity + '">' +
+                        '<span>' + escapeHtml(tip.tip_emoji) + '</span>' +
+                        '<span class="tip-modal-rarity tip-rarity-' + safeToken(tip.rarity) + '">' +
                             escapeHtml(tip.title) + '</span>' +
                     '</div>' +
                     '<div class="tip-modal-content">' + contentHtml + '</div>' +
                     sourceHtml +
                 '</div>' +
-                '<button class="tip-modal-btn" onclick="this.closest(\'.tip-modal-overlay\').remove()">' + _t('Verstanden') + '</button>' +
+                '<button class="tip-modal-btn">' + _t('Verstanden') + '</button>' +
             '</div>';
 
         document.body.appendChild(overlay);
 
-        // Close on overlay click (outside modal)
-        overlay.addEventListener('click', function(e) {
-            if (e.target === overlay) overlay.remove();
-        });
-
-        // Close on Escape key
+        // Single close path that also removes the document-level Escape listener
+        // (previously leaked: button/overlay close left escHandler bound to document).
+        function closeModal() {
+            overlay.remove();
+            document.removeEventListener('keydown', escHandler);
+        }
         var escHandler = function(e) {
-            if (e.key === 'Escape') {
-                overlay.remove();
-                document.removeEventListener('keydown', escHandler);
-            }
+            if (e.key === 'Escape') closeModal();
         };
+
+        overlay.querySelector('.tip-modal-close').addEventListener('click', closeModal);
+        overlay.querySelector('.tip-modal-btn').addEventListener('click', closeModal);
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) closeModal();
+        });
         document.addEventListener('keydown', escHandler);
     }
 
@@ -252,10 +282,10 @@
             '<div class="ip-modal">' +
                 '<div class="ip-modal-header">' +
                     '<div class="ip-modal-fish-info">' +
-                        '<span class="ip-modal-emoji">' + emoji + '</span>' +
+                        '<span class="ip-modal-emoji">' + escapeHtml(emoji) + '</span>' +
                         '<div>' +
-                            '<span class="ip-modal-species" style="color:' + escapeHtml(rarityColor) + ';">' + escapeHtml(species) + '</span>' +
-                            '<span class="ip-modal-rarity-badge" style="color:' + escapeHtml(rarityColor) + ';">' + escapeHtml(rarityDe) + '</span>' +
+                            '<span class="ip-modal-species" style="color:' + safeColor(rarityColor) + ';">' + escapeHtml(species) + '</span>' +
+                            '<span class="ip-modal-rarity-badge" style="color:' + safeColor(rarityColor) + ';">' + escapeHtml(rarityDe) + '</span>' +
                         '</div>' +
                     '</div>' +
                     '<button class="ip-modal-close">&times;</button>' +
@@ -274,7 +304,7 @@
 
         // Close button handler
         overlay.querySelector('.ip-modal-close').addEventListener('click', function() {
-            overlay.remove();
+            closeModal();
         });
 
         // Lookup button handler
@@ -299,18 +329,18 @@
 
         document.body.appendChild(overlay);
 
-        // Close on overlay click (outside modal)
-        overlay.addEventListener('click', function(e) {
-            if (e.target === overlay) overlay.remove();
-        });
-
-        // Close on Escape key
+        // Single close path that also removes the document-level Escape listener
+        // (previously leaked: button/overlay close left escHandler bound to document).
+        function closeModal() {
+            overlay.remove();
+            document.removeEventListener('keydown', escHandler);
+        }
         var escHandler = function(e) {
-            if (e.key === 'Escape') {
-                overlay.remove();
-                document.removeEventListener('keydown', escHandler);
-            }
+            if (e.key === 'Escape') closeModal();
         };
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) closeModal();
+        });
         document.addEventListener('keydown', escHandler);
     }
 
@@ -319,7 +349,10 @@
         initFish();
         initTreasures();
         initFishClick();
-        setInterval(updateTimers, 1000);
+        // Only tick when the tab is visible - avoids background CPU on hidden tabs.
+        setInterval(function() {
+            if (document.visibilityState === 'visible') updateTimers();
+        }, 1000);
     });
 
     // Re-init after HTMX content swap

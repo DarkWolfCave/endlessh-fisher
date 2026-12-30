@@ -1,0 +1,5 @@
+{
+  "_comment": "Versions of the vendored, minified libraries in this folder. Renovate bumps these numbers; CI fails until the matching .min.js file is replaced too (see .gitea/workflows/ci.yml, vendored JS check).",
+  "htmx.org": "2.0.11",
+  "alpinejs": "3.17.6"
+}

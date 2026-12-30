@@ -30,6 +30,9 @@ def achievement_detail(request, slug):
     achievement = get_object_or_404(
         Achievement.objects.select_related("category"), slug=slug
     )
+    unlocked = UnlockedAchievement.objects.filter(achievement=achievement).exists()
     return render(request, "achievements/detail.html", {
         "achievement": achievement,
+        # Secret achievements stay hidden until unlocked (same as the gallery)
+        "hidden": achievement.is_secret and not unlocked,
     })

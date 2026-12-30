@@ -14,6 +14,8 @@ from .treasure_service import get_active_treasures
 
 # Cache TTL: stats change only on sync (every 5 min), so 120s is safe
 _STATS_CACHE_TTL = 120
+# Schatzkammer shows the newest collections only
+_SCHATZKAMMER_LIMIT = 200
 
 
 def get_cached_stats() -> dict:
@@ -174,10 +176,11 @@ def fish_detail(request, pk):
 
 def schatzkammer(request):
     """Treasure vault - collected treasures with security tips."""
-    collections = (
+    # Newest N only: the list grows forever and was rendered in full
+    collections = list(
         CollectedTreasure.objects
         .select_related("treasure_type", "security_tip")
-        .order_by("-collected_at")
+        .order_by("-collected_at")[:_SCHATZKAMMER_LIMIT]
     )
     agg = CollectedTreasure.objects.aggregate(
         total_points=Sum("points_awarded"),
@@ -220,24 +223,16 @@ def schatzkammer(request):
     # "NEU!" badge: tip IDs discovered for the first time in the last 24h
     from django.utils import timezone as tz
     cutoff = tz.now() - tz.timedelta(hours=24)
-    recent_tip_collections = (
+    # A tip is "new" if it was first collected within the last 24h
+    # (one grouped query instead of one query per recent collection)
+    new_tip_ids = set(
         CollectedTreasure.objects
         .exclude(security_tip=None)
-        .filter(collected_at__gte=cutoff)
+        .values("security_tip_id")
+        .annotate(first_collected=Min("collected_at"))
+        .filter(first_collected__gte=cutoff)
         .values_list("security_tip_id", flat=True)
     )
-    # A tip is "new" if it was first collected within the last 24h
-    new_tip_ids = set()
-    for tip_id in recent_tip_collections:
-        first_collection = (
-            CollectedTreasure.objects
-            .filter(security_tip_id=tip_id)
-            .order_by("collected_at")
-            .values_list("collected_at", flat=True)
-            .first()
-        )
-        if first_collection and first_collection >= cutoff:
-            new_tip_ids.add(tip_id)
 
     return render(request, "aquarium/schatzkammer.html", {
         "collections": collections,

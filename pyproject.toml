@@ -1,0 +1,37 @@
+[project]
+name = "endlessh-fisher"
+version = "0.0.0"
+requires-python = ">=3.15,<3.16"
+dependencies = [
+    # Core Framework
+    "Django==6.1.4",
+    "djangorestframework==3.18.3",
+    # Database
+    "psycopg[binary]==3.3.10",
+    # Static files
+    "whitenoise==6.12.0",
+    # Background Tasks
+    "celery[redis]==5.7.0",
+    "redis==8.2.1",  # kombu 5.7 [redis] extra allows redis>=6.4,<9
+    # InfluxDB Client
+    "influxdb-client==1.50.0",
+    # WSGI Server (production)
+    "gunicorn==27.0.1",
+]
+
+[dependency-groups]
+dev = [
+    # Debug
+    "django-debug-toolbar==9.0.0",
+    "ipython==9.19.1",
+    # Testing
+    "pytest==9.2.0",
+    "pytest-django==4.14.0",
+]
+
+[tool.uv]
+package = false
+# Same 7-day gate as Renovate's minimumReleaseAge, applied to EVERY package incl. transitive
+# ones when locking (patchday 2026-11-06: kombu 5.7.0 crash via unlocked transitive deps).
+exclude-newer = "7 days"
+required-version = ">=0.9.17"
